@@ -368,8 +368,11 @@ dialog.dialog::backdrop { background: rgba(8, 8, 14, 0.65); }
   background-position: center; background-repeat: no-repeat;
   /* cover: a square jacket gets scaled up to the screen's long side, the overflow cropped */
   background-size: cover;
-  filter: brightness(0.3);
 }
+/* Dimmed with a plain black layer (0.7 alpha leaves 30% of each color — what
+   filter: brightness(0.3) gave) instead of a CSS filter, so the full-screen jacket is not run
+   through a filter pass each time the canvas above it repaints. */
+.preview-fs-bg::after { content: ""; position: absolute; inset: 0; background: rgba(0, 0, 0, 0.7); }
 .preview-fs .preview-canvas-wrap { position: absolute; inset: 0; background: none; }
 .preview-fs .preview-bg { display: none; } /* full screen has its own, larger background */
 .preview-fs-header {

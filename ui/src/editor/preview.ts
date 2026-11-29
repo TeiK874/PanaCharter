@@ -179,6 +179,97 @@ interface Point {
   y: number;
 }
 
+/** What draw() works out about the whole chart rather than about the current moment: which
+ *  slide notes point where, which notes are judged together, the per-lane counts. None of it
+ *  changes while the song plays, so it is kept between frames (see NotePreviewRenderer.analysis)
+ *  instead of being re-sorted and re-grouped 60 times a second. */
+interface NoteAnalysis {
+  stamp: [number, number, number];
+  /** Slide note id -> the lanes its arrow runs from and to. */
+  slideLanes: Map<number, [number, number]>;
+  simHeads: Set<number>;
+  simTails: Set<number>;
+  counts: LaneCounts[];
+}
+
+const KIND_CODE: Record<NoteKind, number> = { tap: 1, hold: 2, star: 3, slide: 4, flick: 5 };
+
+/** A cheap fingerprint of everything in the notes the analysis reads (one pass, no
+ *  allocation), so the cache stays right however the notes were edited — dragged live,
+ *  undone, pasted — without every edit having to say so. */
+export function notesStamp(notes: Note[]): [number, number, number] {
+  let a = 0;
+  let b = 0;
+  for (const n of notes) {
+    a += (n.t + 3 * n.dur) * (n.lane + 1);
+    b += n.id * 7 + (n.slideId ?? 0) * 13 + KIND_CODE[n.kind] * 101 + (n.flickEnd ? 1009 : 0) + n.lane * 31;
+  }
+  return [notes.length, a, b];
+}
+
+function analyzeNotes(notes: Note[]): NoteAnalysis {
+  // Slide chains: each member's arrow points toward the next member, or for a chain's last
+  // member (no next), the same way as the one before it, so the end point continues showing
+  // where the slide was heading.
+  const slideLanes = new Map<number, [number, number]>();
+  const bySlide = new Map<number, Note[]>();
+  for (const n of notes) {
+    if (n.kind !== "slide" || n.slideId === undefined) continue;
+    let arr = bySlide.get(n.slideId);
+    if (!arr) bySlide.set(n.slideId, (arr = []));
+    arr.push(n);
+  }
+  for (const arr of bySlide.values()) {
+    arr.sort((a, b) => a.t - b.t);
+    for (let i = 0; i < arr.length; i++) {
+      const from = i < arr.length - 1 ? arr[i] : arr[i - 1];
+      const to = i < arr.length - 1 ? arr[i + 1] : arr[i];
+      if (!from) continue; // single-member chain — no direction to show
+      slideLanes.set(arr[i].id, [from.lane, to.lane]);
+    }
+  }
+
+  // Notes judged at the same instant — each gets a horizontal tick over its own circle,
+  // rather than a line spanning between them. Grouped the same way as render.ts's
+  // drawSimLines (same SIM_EPS, same "anchor to the group's first member" rule) — keying by
+  // exact n.t instead would miss notes whose times differ by a few float ulps (e.g. a hold's
+  // computed tail vs. an independently-placed tap) even though the editor's own sim-line
+  // already shows them as simultaneous.
+  const SIM_EPS = 1e-6;
+  // Instants include a hold's release as well as every head, same as the editor's own
+  // lines: a tap landing on a hold's release is simultaneous with it. Heads and releases
+  // are tracked apart because each is marked on its own circle.
+  const simHeads = new Set<number>(); // ids of notes whose head is in a group of 2+
+  const simTails = new Set<number>(); // ids of holds whose release is in a group of 2+
+  {
+    interface Instant {
+      t: number;
+      id: number;
+      tail: boolean;
+    }
+    const instants: Instant[] = [];
+    for (const n of notes) {
+      instants.push({ t: n.t, id: n.id, tail: false });
+      if (n.dur > 0) instants.push({ t: n.t + n.dur, id: n.id, tail: true });
+    }
+    instants.sort((a, b) => a.t - b.t);
+    let group: Instant[] = [];
+    const flush = () => {
+      if (group.length >= 2) for (const i of group) (i.tail ? simTails : simHeads).add(i.id);
+    };
+    for (const i of instants) {
+      if (group.length && i.t - group[0].t > SIM_EPS) {
+        flush();
+        group = [];
+      }
+      group.push(i);
+    }
+    flush();
+  }
+
+  return { stamp: notesStamp(notes), slideLanes, simHeads, simTails, counts: laneCounts(notes) };
+}
+
 export class NotePreviewRenderer {
   private ctx: CanvasRenderingContext2D;
   private w = 0;
@@ -196,6 +287,16 @@ export class NotePreviewRenderer {
   // Full screen only: the header's middle section (a DOM element laid out by editor.ts,
   // between its playback controls and its exit button) the density strip is drawn into.
   private fsStrip: PreviewRect | null = null;
+  // The chart-wide analysis of the last notes drawn, reused while they stay the same.
+  private analysis: NoteAnalysis | null = null;
+
+  /** The analysis for `notes`, redone only if the notes have changed since the last call. */
+  private analysisFor(notes: Note[]): NoteAnalysis {
+    const stamp = notesStamp(notes);
+    const a = this.analysis;
+    if (a && a.stamp[0] === stamp[0] && a.stamp[1] === stamp[1] && a.stamp[2] === stamp[2]) return a;
+    return (this.analysis = analyzeNotes(notes));
+  }
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext("2d")!;
@@ -377,67 +478,7 @@ export class NotePreviewRenderer {
     ctx.lineWidth = Math.max(1.5, 4 * ringScale);
     ctx.stroke();
 
-    // Slide chains: the direction each note's arrow points — toward the next member, or
-    // for a chain's last member (no next), the same direction as the one before it, so
-    // the end point continues showing where the slide was heading.
-    const slideDirection = new Map<number, number>();
-    const bySlide = new Map<number, Note[]>();
-    for (const n of s.notes) {
-      if (n.kind !== "slide" || n.slideId === undefined) continue;
-      let arr = bySlide.get(n.slideId);
-      if (!arr) bySlide.set(n.slideId, (arr = []));
-      arr.push(n);
-    }
-    for (const arr of bySlide.values()) {
-      arr.sort((a, b) => a.t - b.t);
-      for (let i = 0; i < arr.length; i++) {
-        const from = i < arr.length - 1 ? arr[i] : arr[i - 1];
-        const to = i < arr.length - 1 ? arr[i + 1] : arr[i];
-        if (!from) continue; // single-member chain — no direction to show
-        const a = judgePositions[from.lane - 1];
-        const b = judgePositions[to.lane - 1];
-        if (!a || !b) continue;
-        slideDirection.set(arr[i].id, Math.atan2(b.y - a.y, b.x - a.x));
-      }
-    }
-
-    // Notes judged at the same instant — each gets a horizontal tick over its own circle
-    // (see below), rather than a line spanning between them. Grouped the same way as
-    // render.ts's drawSimLines (same SIM_EPS, same "anchor to the group's first member"
-    // rule) — keying this by exact n.t instead would miss notes whose times differ by a few
-    // float ulps (e.g. a hold's computed tail vs. an independently-placed tap) even though
-    // the editor's own sim-line already shows them as simultaneous.
-    const SIM_EPS = 1e-6;
-    // Instants include a hold's release as well as every head, same as the editor's own
-    // lines: a tap landing on a hold's release is simultaneous with it. Heads and releases
-    // are tracked apart because each is marked on its own circle.
-    const simHeads = new Set<number>(); // ids of notes whose head is in a group of 2+
-    const simTails = new Set<number>(); // ids of holds whose release is in a group of 2+
-    {
-      interface Instant {
-        t: number;
-        id: number;
-        tail: boolean;
-      }
-      const instants: Instant[] = [];
-      for (const n of s.notes) {
-        instants.push({ t: n.t, id: n.id, tail: false });
-        if (n.dur > 0) instants.push({ t: n.t + n.dur, id: n.id, tail: true });
-      }
-      instants.sort((a, b) => a.t - b.t);
-      let group: Instant[] = [];
-      const flush = () => {
-        if (group.length >= 2) for (const i of group) (i.tail ? simTails : simHeads).add(i.id);
-      };
-      for (const i of instants) {
-        if (group.length && i.t - group[0].t > SIM_EPS) {
-          flush();
-          group = [];
-        }
-        group.push(i);
-      }
-      flush();
-    }
+    const { slideLanes, simHeads, simTails, counts } = this.analysisFor(s.notes);
 
     for (const n of s.notes) {
       const untilHit = n.t - s.now;
@@ -554,7 +595,10 @@ export class NotePreviewRenderer {
       }
 
       // Slide direction arrow, overlaid on top of the note's circle.
-      const angle = n.kind === "slide" ? slideDirection.get(n.id) : undefined;
+      const lanes = n.kind === "slide" ? slideLanes.get(n.id) : undefined;
+      const slideFrom = lanes && judgePositions[lanes[0] - 1];
+      const slideTo = lanes && judgePositions[lanes[1] - 1];
+      const angle = slideFrom && slideTo ? Math.atan2(slideTo.y - slideFrom.y, slideTo.x - slideFrom.x) : undefined;
       if (angle !== undefined) {
         ctx.save();
         ctx.translate(headPos.x, headPos.y);
@@ -606,8 +650,8 @@ export class NotePreviewRenderer {
         this.drawSongTooltip(s.songHoverPos, s.songHoverLabel, layout.songTop);
       }
     }
-    this.drawLaneStats(s.notes, layout.laneTop, layout.laneBottom);
-    if (s.hoverLane !== null) this.drawLaneTooltip(s.notes, s.hoverLane, layout.laneTop);
+    this.drawLaneStats(counts, layout.laneTop, layout.laneBottom);
+    if (s.hoverLane !== null) this.drawLaneTooltip(counts, s.notes.length, s.hoverLane, layout.laneTop);
   }
 
   /** The simultaneous-note mark: a short horizontal bar across a marker - white, with a thin
@@ -862,7 +906,7 @@ export class NotePreviewRenderer {
   }
 
   /** Per-lane note counts, stacked by kind, in the area the fan leaves free below it. */
-  private drawLaneStats(notes: Note[], top: number, bottom: number): void {
+  private drawLaneStats(counts: LaneCounts[], top: number, bottom: number): void {
     const { ctx } = this;
     const countH = 12;
     const labelH = 11;
@@ -870,7 +914,6 @@ export class NotePreviewRenderer {
     const barBottom = bottom - labelH;
     if (barBottom - barTop < 8) return; // panel too short — skip rather than overlap
 
-    const counts = laneCounts(notes);
     const totals = counts.map((c) => c.tap + c.hold + c.star + c.slide + c.flick);
     const maxTotal = Math.max(1, ...totals);
     const barAreaH = barBottom - barTop;
@@ -919,11 +962,10 @@ export class NotePreviewRenderer {
 
   /** Breakdown for the hovered lane: its share of the whole chart, and each kind's count
    *  and share within that lane. */
-  private drawLaneTooltip(notes: Note[], lane: number, laneTop: number): void {
-    const counts = laneCounts(notes)[lane - 1];
+  private drawLaneTooltip(allCounts: LaneCounts[], grandTotal: number, lane: number, laneTop: number): void {
+    const counts = allCounts[lane - 1];
     if (!counts) return;
     const total = counts.tap + counts.hold + counts.star + counts.slide + counts.flick;
-    const grandTotal = notes.length;
     const pct = (n: number, of: number) => (of > 0 ? Math.round((n / of) * 100) : 0);
 
     const kinds: { key: keyof LaneCounts; label: string }[] = [

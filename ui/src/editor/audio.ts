@@ -183,8 +183,38 @@ export class Player {
     if (!this.src || !this.ctx) return this.startPos;
     return Math.min(
       this.durationSec,
-      this.startPos + (this.ctx.currentTime - this.startCtxTime) * this.rate,
+      this.startPos + (this.smoothContextTime(this.ctx) - this.startCtxTime) * this.rate,
     );
+  }
+
+  // The audio context's clock moves in steps (one per audio-device buffer, often 20 ms or
+  // more), so on a 60 Hz screen some frames read the same time as the one before and the
+  // playhead and notes stand still for a frame, then jump: a stutter every few frames, and
+  // a recording shows it as a repeated picture. Extending each step with the system timer
+  // still leaves the jumps (just smaller ones), so the screen's time is instead the system
+  // timer plus an offset that follows the audio clock. The stepped clock never runs ahead of
+  // the real one, so the largest (clock - timer) difference seen is the closest to the real
+  // offset; it is kept, and only lets go slowly (a sound card's clock and the system's
+  // differ by well under 0.02%) so it follows their drift without ever following the steps.
+  private ctxOff = 0;
+  private ctxOffAt = 0;
+  private ctxOffValid = false;
+  private ctxOf: AudioContext | null = null;
+
+  private smoothContextTime(ctx: AudioContext): number {
+    const now = performance.now();
+    const sample = ctx.currentTime - now / 1000;
+    if (ctx !== this.ctxOf || !this.ctxOffValid || Math.abs(sample - this.ctxOff) > 0.25) {
+      // A new context (its clock starts from zero), or the clock was suspended/stalled.
+      this.ctxOf = ctx;
+      this.ctxOffValid = true;
+      this.ctxOff = sample;
+    } else {
+      this.ctxOff -= ((now - this.ctxOffAt) / 1000) * 2e-4;
+      if (sample > this.ctxOff) this.ctxOff = sample;
+    }
+    this.ctxOffAt = now;
+    return now / 1000 + this.ctxOff;
   }
 
   /** What the listener is hearing right now — `time` minus output latency.

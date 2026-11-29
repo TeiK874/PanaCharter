@@ -6,6 +6,20 @@ Versions up to 20261002 were numbered by date. From 1.0.0 on, versions are
 numbered MAJOR.MINOR.PATCH.
 
 --------------------------------------------------------------------------------
+Version 1.1.1
+--------------------------------------------------------------------------------
+  - Smoother playback: the playhead and the preview's notes no longer stand
+    still for a frame every few frames. The audio clock they follow moves in
+    steps, so on-screen time now advances evenly between them while still
+    following the audio.
+  - Lighter on the CPU during playback: in full screen the hidden editing
+    canvas is no longer redrawn, and the preview and the song-density strip
+    no longer redo per-note work on every frame.
+  - Fixed the editing area sometimes staying blank after leaving full screen
+    until the pointer moved over it. Leaving full screen again right after
+    entering it no longer leaves the window stuck in full screen.
+
+--------------------------------------------------------------------------------
 Version 1.1.0
 --------------------------------------------------------------------------------
   - Added an About dialog (the "i" button at the top right) showing the
@@ -149,6 +163,20 @@ Version 20260827
 
 20261002までのバージョンは日付で採番していました。1.0.0以降は「メジャー.マイナー.
 パッチ」形式で採番します。
+
+--------------------------------------------------------------------------------
+バージョン 1.1.1
+--------------------------------------------------------------------------------
+  - 再生をより滑らかに変更。再生位置とプレビューのノーツが、数フレームに1回
+    止まって見える現象を解消しました。追従している音声のクロックは階段状に進
+    むため、画面上の時刻は、音声に追従しつつ、階段の間も均等に進むようにしま
+    した。
+  - 再生中のCPU負荷を軽減。全画面中は隠れている編集キャンバスを描画せず、プ
+    レビューと曲全体のノーツ密度の表示は、毎フレームのノーツごとの計算をやめ
+    ました。
+  - 全画面を解除したあと、ポインタを動かすまで編集エリアが空白のままになるこ
+    とがある不具合を修正。全画面にした直後にもう一度解除した場合に、ウィンド
+    ウが全画面のまま残ることがある不具合も修正しました。
 
 --------------------------------------------------------------------------------
 バージョン 1.1.0

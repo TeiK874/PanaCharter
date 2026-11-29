@@ -10,7 +10,7 @@ import { buildTempoMap, buildTimeSigMap, gridStepSec } from "./tempo.js";
 import type { TempoMap } from "./tempo.js";
 import { Renderer } from "./render.js";
 import type { DrawState, Orientation } from "./render.js";
-import { NotePreviewRenderer } from "./preview.js";
+import { NotePreviewRenderer, notesStamp } from "./preview.js";
 import { openMetadataDialog } from "../views/metadata.js";
 import { openUploadDialog } from "../views/upload.js";
 import { CONVERTERS, importChart } from "../convert/index.js";
@@ -452,6 +452,8 @@ export async function createEditor(
    *  currentMeasureInfo() above (see its comment): shifting each [secStart, secEnd)
    *  window a hair earlier keeps a note placed exactly on a measure line in the measure
    *  it visually starts. */
+  let songNpsCache: { key: string; nps: number[] } | null = null;
+
   function songMeasureInfo(): { songMeasureNps: number[]; currentMeasureIndex: number; currentMeasureFrac: number } {
     const tm = tempo();
     const ts = timeSig();
@@ -462,14 +464,30 @@ export async function createEditor(
     const endBeat = tm.beatAt(duration());
     const measureCount = Math.max(1, Math.ceil(ts.measureAt(endBeat)) + 1);
 
-    const songMeasureNps: number[] = [];
-    for (let i = 0; i < measureCount; i++) {
-      const secStart = tm.timeAt(ts.beatAtMeasure(i)) - BOUNDARY_EPS;
-      const secEnd = tm.timeAt(ts.beatAtMeasure(i + 1)) - BOUNDARY_EPS;
-      const dur = Math.max(1e-6, secEnd - secStart);
-      let count = 0;
-      for (const n of notes) if (n.t >= secStart && n.t < secEnd) count++;
-      songMeasureNps.push(count / dur);
+    // Counting every measure against every note is far too much to repeat on each frame, and
+    // the result only changes when the notes or the tempo/time signature do — so it is kept,
+    // keyed by a fingerprint of exactly those (and of the song length, which sets the
+    // measure count).
+    const stamp = notesStamp(notes);
+    const key = [
+      stamp[0], stamp[1], stamp[2], measureCount, bpm(), editorMeta.offset_sec, editorMeta.beats_per_measure,
+      editorMeta.bpm_changes!.map((c) => `${c.time_sec}@${c.bpm}`).join(","),
+      editorMeta.time_sig_changes!.map((c) => JSON.stringify(c)).join(","),
+    ].join("|");
+    let songMeasureNps: number[];
+    if (songNpsCache && songNpsCache.key === key) {
+      songMeasureNps = songNpsCache.nps;
+    } else {
+      songMeasureNps = [];
+      for (let i = 0; i < measureCount; i++) {
+        const secStart = tm.timeAt(ts.beatAtMeasure(i)) - BOUNDARY_EPS;
+        const secEnd = tm.timeAt(ts.beatAtMeasure(i + 1)) - BOUNDARY_EPS;
+        const dur = Math.max(1e-6, secEnd - secStart);
+        let count = 0;
+        for (const n of notes) if (n.t >= secStart && n.t < secEnd) count++;
+        songMeasureNps.push(count / dur);
+      }
+      songNpsCache = { key, nps: songMeasureNps };
     }
     // Undoes the note-counting epsilon above — the visual playhead line wants the measure's
     // real boundary, not one nudged a hair earlier to keep a boundary-exact note in the
@@ -1725,6 +1743,8 @@ export async function createEditor(
     fsActive = true;
     // Fetched fresh each time so a jacket changed in Song settings shows up.
     const bytes = await api.projectGetJacket(data.id).catch(() => null);
+    // Left again before the jacket arrived: nothing was set up yet, so nothing to undo.
+    if (!fsActive) return;
     releaseFsJacket();
     if (bytes) fsJacketUrl = URL.createObjectURL(new Blob([bytes]));
     fsBg.style.backgroundImage = fsJacketUrl ? `url("${fsJacketUrl}")` : "none";
@@ -1737,6 +1757,15 @@ export async function createEditor(
       try {
         await getCurrentWindow().setFullscreen(true);
         fsUsedWindowFullscreen = true;
+        if (!fsActive) {
+          // Left again while the window was still going full screen: the exit couldn't know
+          // to undo that, so do it here.
+          fsUsedWindowFullscreen = false;
+          await getCurrentWindow().setFullscreen(false).catch(() => {});
+          renderer.resize();
+          redrawForAWhile();
+          return;
+        }
       } catch {
         // The native window API isn't available/permitted — fall back to the web one, and
         // failing that the overlay still fills the window, just not the whole screen.
@@ -1766,7 +1795,7 @@ export async function createEditor(
     fsRoot.remove();
     releaseFsJacket();
     previewRenderer.resize();
-    requestDraw();
+    redrawForAWhile();
     if (fsUsedHtmlFullscreen) {
       fsUsedHtmlFullscreen = false;
       if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
@@ -1774,6 +1803,10 @@ export async function createEditor(
       fsUsedWindowFullscreen = false;
       await getCurrentWindow().setFullscreen(false).catch(() => {});
     }
+    // The window has only now got its normal size back: re-measure the editing canvas and
+    // draw it again (the resize observer usually does this too, but not always in time).
+    renderer.resize();
+    redrawForAWhile();
   }
 
   // Leaving web-API full screen by its own means (Esc is eaten by the browser before our
@@ -3164,6 +3197,16 @@ export async function createEditor(
     needsDraw = true;
   }
 
+  // After leaving full screen the window changes size and the browser rebuilds its drawing
+  // surface; a canvas painted once during that can come up blank and, never being painted
+  // again, stay blank until something (the pointer moving over it) makes it redraw. So for a
+  // moment after such a change the editing canvas is redrawn every frame, not just on request.
+  let redrawUntil = 0;
+  function redrawForAWhile(ms = 1500): void {
+    redrawUntil = Math.max(redrawUntil, performance.now() + ms);
+    needsDraw = true;
+  }
+
   /** Recenter the view if `cur` has strayed near/past the right edge or before the visible
    *  range — the rule playback already follows every frame, reused for manual seeks (Home
    *  excepted, which always resets to the very start) so the playhead never goes missing. */
@@ -3174,15 +3217,28 @@ export async function createEditor(
     }
   }
 
+  /** Setting textContent replaces the text node even when the text is the same, which makes
+   *  the browser lay the controls out again — so only touch it when the text changed. The
+   *  clock reads to the millisecond, but a paused editor sends the same text every frame. */
+  let timeText = "";
+  function setTimeText(text: string): void {
+    if (text === timeText) return;
+    timeText = text;
+    timeDisplay.textContent = text;
+  }
+
   function frame(): void {
     if (disposed) return;
     if (player.playing) {
       needsDraw = true;
       const cur = player.displayTime;
       if (gesture.type === "none") scrollToPlayhead(cur);
-      timeDisplay.textContent = `${fmtTime(cur)} / ${fmtTime(player.duration)}`;
+      setTimeText(`${fmtTime(cur)} / ${fmtTime(player.duration)}`);
     }
-    if (needsDraw) {
+    // Full screen covers the editing canvas completely; drawing it anyway is the single
+    // biggest per-frame cost. The request is kept (not consumed) until full screen ends, so
+    // the first frame after it draws the editor.
+    if ((needsDraw || performance.now() < redrawUntil) && !fsActive) {
       needsDraw = false;
       renderer.draw(viewState());
     }
@@ -3216,7 +3272,7 @@ export async function createEditor(
 
   const resizeObserver = new ResizeObserver(() => {
     renderer.resize();
-    requestDraw();
+    redrawForAWhile(500);
   });
   resizeObserver.observe(canvasWrap);
   const previewResizeObserver = new ResizeObserver(() => {
@@ -3227,7 +3283,7 @@ export async function createEditor(
 
   player.onstate = () => {
     syncPlayBtn();
-    timeDisplay.textContent = `${fmtTime(player.time)} / ${fmtTime(player.duration)}`;
+    setTimeText(`${fmtTime(player.time)} / ${fmtTime(player.duration)}`);
     requestDraw();
   };
 
