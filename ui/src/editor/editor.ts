@@ -138,6 +138,12 @@ const SPAWN_HEAD_PCT: PctSetting = { key: "charter.previewSpawnHeadPct", min: 0,
 const SPAWN_TAIL_PCT: PctSetting = { key: "charter.previewSpawnTailPct", min: 0, max: 100, def: 0 };
 /** Landing ripple size, % of its default (0 = off). */
 const RIPPLE_PCT: PctSetting = { key: "charter.previewRipplePct", min: 0, max: 100, def: 100 };
+/** Size of the "PERFECT" text, % of its default. */
+const PERFECT_SIZE_PCT: PctSetting = { key: "charter.previewPerfectSizePct", min: 25, max: 100, def: 100 };
+/** Opacity of that text, % (0 = not shown). */
+const PERFECT_OPACITY_PCT: PctSetting = { key: "charter.previewPerfectOpacityPct", min: 0, max: 100, def: 100 };
+/** How opaque a hold's ribbon is in the preview, %. */
+const HOLD_OPACITY_PCT: PctSetting = { key: "charter.previewHoldOpacityPct", min: 10, max: 100, def: 80 };
 /** Loudness of the note ticks, % of the default level. App-wide. */
 const TICK_VOLUME_PCT: PctSetting = { key: "charter.tickVolumePct", min: 0, max: 200, def: 100 };
 
@@ -359,6 +365,9 @@ export async function createEditor(
   let spawnHeadPct = loadPct(SPAWN_HEAD_PCT);
   let spawnTailPct = loadPct(SPAWN_TAIL_PCT);
   let ripplePct = loadPct(RIPPLE_PCT);
+  let holdOpacityPct = loadPct(HOLD_OPACITY_PCT);
+  let perfectSizePct = loadPct(PERFECT_SIZE_PCT);
+  let perfectOpacityPct = loadPct(PERFECT_OPACITY_PCT);
   let previewFillNotes = loadPreviewFillNotes();
   let previewColorMode = loadPreviewColorMode();
   let useFlick = loadUseFlick();
@@ -1443,6 +1452,14 @@ export async function createEditor(
   const spawnHeadControl = pctControl(SPAWN_HEAD_PCT, () => spawnHeadPct, (v) => (spawnHeadPct = v), "Spawn size — note / hold head");
   const spawnTailControl = pctControl(SPAWN_TAIL_PCT, () => spawnTailPct, (v) => (spawnTailPct = v), "Spawn size — hold tail");
   const rippleControl = pctControl(RIPPLE_PCT, () => ripplePct, (v) => (ripplePct = v), "Landing ripple size (0 = off)");
+  const holdOpacityControl = pctControl(HOLD_OPACITY_PCT, () => holdOpacityPct, (v) => (holdOpacityPct = v), "Hold note opacity");
+  const perfectSizeControl = pctControl(PERFECT_SIZE_PCT, () => perfectSizePct, (v) => (perfectSizePct = v), '"PERFECT" text size');
+  const perfectOpacityControl = pctControl(
+    PERFECT_OPACITY_PCT,
+    () => perfectOpacityPct,
+    (v) => (perfectOpacityPct = v),
+    '"PERFECT" text opacity (0 = off)',
+  );
   let tickVolumePct = loadPct(TICK_VOLUME_PCT);
   const tickVolumeControl = pctControl(
     TICK_VOLUME_PCT,
@@ -1602,6 +1619,9 @@ export async function createEditor(
       spawnHeadControl,
       spawnTailControl,
       rippleControl,
+      holdOpacityControl,
+      perfectSizeControl,
+      perfectOpacityControl,
     );
   }
 
@@ -1632,9 +1652,10 @@ export async function createEditor(
   const fsHeader = el("div", { class: "preview-fs-header" }, fsControls, fsRestartBtn, fsStrip, fsExitBtn);
   // The song-info card: jacket, title, artist — centered, shown by showFsIntro().
   const fsIntroImg = el("img", { class: "preview-fs-intro-jacket", alt: "" });
+  const fsIntroDiff = el("div", { class: "preview-fs-intro-diff" });
   const fsIntroTitle = el("div", { class: "preview-fs-intro-title" });
   const fsIntroArtist = el("div", { class: "preview-fs-intro-artist" });
-  const fsIntro = el("div", { class: "preview-fs-intro" }, fsIntroImg, fsIntroTitle, fsIntroArtist);
+  const fsIntro = el("div", { class: "preview-fs-intro" }, fsIntroImg, fsIntroDiff, fsIntroTitle, fsIntroArtist);
   const fsRoot = el("div", { class: "preview-fs" }, fsBg, fsIntro, fsHeader);
   const fsBtn = el("button", {
     class: "btn preview-fs-btn",
@@ -1725,6 +1746,9 @@ export async function createEditor(
   function showFsIntro(): void {
     if (!fsActive || !fsIntroEnabled) return;
     const pick = (ja: string, en: string): string => (fsIntroLang === "en" ? en || ja : ja || en);
+    // The difficulty being played, in the color its tab has in the editor.
+    fsIntroDiff.textContent = DIFFICULTIES[level].name.toUpperCase();
+    fsIntroDiff.className = `preview-fs-intro-diff diff-name-${level}`;
     fsIntroTitle.textContent = pick(manifest.name, manifest.name_en);
     fsIntroArtist.textContent = pick(manifest.artist, manifest.artist_en);
     if (fsJacketUrl) {
@@ -3263,6 +3287,9 @@ export async function createEditor(
       spawnScaleHead: spawnHeadPct / 100,
       spawnScaleTail: spawnTailPct / 100,
       rippleScale: ripplePct / 100,
+      holdOpacity: holdOpacityPct / 100,
+      perfectScale: perfectSizePct / 100,
+      perfectOpacity: perfectOpacityPct / 100,
       fillNotes: previewFillNotes,
       colorByAttribute: previewColorMode === "attribute",
       attribute: manifest.attribute,

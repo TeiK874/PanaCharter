@@ -398,6 +398,16 @@ dialog.dialog::backdrop { background: rgba(8, 8, 14, 0.65); }
   width: min(36vh, 36vw); aspect-ratio: 1; object-fit: cover;
   border-radius: 12px; box-shadow: 0 8px 40px rgba(0, 0, 0, 0.65);
 }
+/* The difficulty: the same colors as the editor's difficulty tabs, in a rounded box. */
+.preview-fs-intro-diff {
+  font-size: clamp(14px, 2.4vh, 32px); font-weight: 800; letter-spacing: 0.08em;
+  padding: 0.25em 1.1em; border: 0.14em solid currentColor; border-radius: 0.7em;
+  background: rgba(0, 0, 0, 0.45);
+}
+.preview-fs-intro-diff.diff-name-1 { color: var(--green); }
+.preview-fs-intro-diff.diff-name-2 { color: var(--orange); }
+.preview-fs-intro-diff.diff-name-3 { color: var(--danger); }
+.preview-fs-intro-diff.diff-name-4 { color: var(--purple); }
 .preview-fs-intro-title {
   font-size: clamp(26px, 4.4vh, 60px); font-weight: 800; color: #fff;
   text-shadow: 0 2px 14px rgba(0, 0, 0, 0.85);

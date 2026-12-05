@@ -41,6 +41,12 @@ export interface PreviewState {
   spawnScaleTail: number;
   /** Landing-ripple size multiplier (1 = the default size, 0 = no ripple). */
   rippleScale: number;
+  /** How opaque a hold's ribbon is, 0-1. */
+  holdOpacity: number;
+  /** Size multiplier of the "PERFECT" text (1 = the default size). */
+  perfectScale: number;
+  /** Opacity of that text, 0-1 (0 = not shown). */
+  perfectOpacity: number;
   /** Fill notes with their bright color (true), or draw them as outlines in it (false). */
   fillNotes: boolean;
   /** Color the notes by the song's attribute (Smile: the tap color, Pure: the hold color,
@@ -55,6 +61,14 @@ const LANES = 9;
 const RIBBON_WIDTH_RATIO = 0.95;
 /** A flick marker is a triangle whose corners sit at this multiple of the circle's radius. */
 const FLICK_TRIANGLE_RATIO = 1.3;
+/** The "PERFECT" text: font size on the 1920x1080 stage, how far down the fan it
+ *  sits (as a fraction of the fan radius), and its timeline - 20 frames of the game's 60 fps
+ *  in all: 4 growing, 11 held, 5 fading out. */
+const PERFECT_FONT_PX = 72.5;
+const PERFECT_Y_RATIO = 0.5;
+const PERFECT_GROW_SEC = 4 / 60;
+const PERFECT_FADE_AT_SEC = 15 / 60;
+const PERFECT_TOTAL_SEC = 20 / 60;
 /** How long, in seconds, the ripple after a note reaches its judgment position lasts. */
 const RIPPLE_SEC = 0.45;
 /** Judgment-position radius as a fraction of the fan radius (spawn-to-judgment distance)
@@ -111,7 +125,7 @@ const COLORS = {
   /** The simultaneous-note mark: white with a thin black edge, whether notes are filled or not. */
   sim: "#ffffff",
   simEdge: "#000000",
-  label: "#77748f",
+  label: "#ffffff",
   labelStrong: "#eceaf4",
   density: "#62b1ff",
   densityNow: "#ffab49",
@@ -190,6 +204,9 @@ interface NoteAnalysis {
   simHeads: Set<number>;
   simTails: Set<number>;
   counts: LaneCounts[];
+  /** Every moment a note reaches its judgment position (each head, and each hold's release),
+   *  ascending - what the "PERFECT" text is timed from. */
+  judgeTimes: Float64Array;
 }
 
 const KIND_CODE: Record<NoteKind, number> = { tap: 1, hold: 2, star: 3, slide: 4, flick: 5 };
@@ -267,7 +284,14 @@ function analyzeNotes(notes: Note[]): NoteAnalysis {
     flush();
   }
 
-  return { stamp: notesStamp(notes), slideLanes, simHeads, simTails, counts: laneCounts(notes) };
+  const times: number[] = [];
+  for (const n of notes) {
+    times.push(n.t);
+    if (n.dur > 0) times.push(n.t + n.dur);
+  }
+  const judgeTimes = Float64Array.from(times).sort();
+
+  return { stamp: notesStamp(notes), slideLanes, simHeads, simTails, counts: laneCounts(notes), judgeTimes };
 }
 
 export class NotePreviewRenderer {
@@ -406,15 +430,15 @@ export class NotePreviewRenderer {
     let songTop: number | null = null;
     let songBottom: number | null = null;
 
-    const measureRowH = 11;
+    const measureRowH = 14;
     if (bottom - cursor >= measureRowH + 10) {
-      measureY = cursor + 8;
+      measureY = cursor + 10;
       cursor += measureRowH;
     }
-    const npsRowH = 34;
+    const npsRowH = 36;
     if (bottom - cursor >= npsRowH + 10) {
       npsTop = cursor + 3;
-      npsBottom = npsTop + npsRowH - 12;
+      npsBottom = npsTop + npsRowH - 14;
       cursor = npsTop + npsRowH;
     }
     const songRowH = 22;
@@ -478,7 +502,13 @@ export class NotePreviewRenderer {
     ctx.lineWidth = Math.max(1.5, 4 * ringScale);
     ctx.stroke();
 
-    const { slideLanes, simHeads, simTails, counts } = this.analysisFor(s.notes);
+    const { slideLanes, simHeads, simTails, counts, judgeTimes } = this.analysisFor(s.notes);
+
+    // Behind the notes (they pass over it, as in the game).
+    if (s.perfectOpacity > 0) {
+      // Sized off the fan, so it reads the same in the small panel as in full screen.
+      this.drawPerfect(judgeTimes, s.now, spawn, fanRadius, (fanRadius / FS_FAN_RADIUS) * s.perfectScale, s.perfectOpacity);
+    }
 
     for (const n of s.notes) {
       const untilHit = n.t - s.now;
@@ -493,7 +523,7 @@ export class NotePreviewRenderer {
       const headProgress = Math.min(1, Math.max(0, 1 - untilHit / s.approachSec));
       const headPos = this.lerp(spawn, judge, headProgress);
       const headRadius = judgeRadius * noteScale(headProgress, s.spawnScaleHead);
-      const [fill, rim, body] = bodyColorsFor(n.kind, s.colorByAttribute, s.attribute);
+      const [fill, rim] = bodyColorsFor(n.kind, s.colorByAttribute, s.attribute);
       // flickEnd marks the RELEASE as a flick — a hold's head (dur > 0) stays hold-colored
       // and only its tail marker below turns flick-purple; a flick-ended slide chain has no
       // duration of its own, so its tail IS this note's head circle and that's what has to
@@ -540,7 +570,22 @@ export class NotePreviewRenderer {
         ctx.lineTo(tailPos.x - perpX * tailHalf, tailPos.y - perpY * tailHalf);
         ctx.lineTo(headPos.x - perpX * headHalf, headPos.y - perpY * headHalf);
         ctx.closePath();
-        ctx.fillStyle = body;
+        // The note's own bright color, as opaque as the setting says in the middle and fading
+        // out to nothing at both ends (as the game's ribbon does), over a stretch about the
+        // size of a judgment circle - or a third of the ribbon, if it's short.
+        const ribbonLen = Math.hypot(tailPos.x - headPos.x, tailPos.y - headPos.y);
+        if (ribbonLen > 1) {
+          const fade = Math.min(0.35, (judgeRadius * 1.6) / ribbonLen);
+          const grad = ctx.createLinearGradient(headPos.x, headPos.y, tailPos.x, tailPos.y);
+          const solid = withAlpha(fill, s.holdOpacity);
+          grad.addColorStop(0, withAlpha(fill, 0));
+          grad.addColorStop(fade, solid);
+          grad.addColorStop(1 - fade, solid);
+          grad.addColorStop(1, withAlpha(fill, 0));
+          ctx.fillStyle = grad;
+        } else {
+          ctx.fillStyle = withAlpha(fill, s.holdOpacity);
+        }
         ctx.fill();
 
         // Tail marker (the release point).
@@ -764,6 +809,87 @@ export class NotePreviewRenderer {
     }
   }
 
+  /** The "PERFECT" text that pops up where notes land: it appears small, grows
+   *  to full size, holds, then fades - restarting each time another note lands (timing and
+   *  look follow the game; the whole thing lasts 20 frames at 60 fps). `scale` is the
+   *  fan size relative to the full-screen stage, times the size setting. Worked out from `now` alone, so seeking just works. */
+  private drawPerfect(judgeTimes: Float64Array, now: number, spawn: Point, fanRadius: number, scale: number, opacity: number): void {
+    // The last landing at or before `now` (judgeTimes is ascending).
+    let lo = 0;
+    let hi = judgeTimes.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (judgeTimes[mid] <= now) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo === 0) return;
+    const age = now - judgeTimes[lo - 1];
+    if (age < 0 || age >= PERFECT_TOTAL_SEC) return;
+
+    let size = 1;
+    let alpha = 1;
+    if (age < PERFECT_GROW_SEC) {
+      const q = age / PERFECT_GROW_SEC;
+      size = 0.6 + 0.4 * (1 - (1 - q) * (1 - q)); // eased out
+    } else if (age > PERFECT_FADE_AT_SEC) {
+      alpha = 1 - (age - PERFECT_FADE_AT_SEC) / (PERFECT_TOTAL_SEC - PERFECT_FADE_AT_SEC);
+    }
+
+    const { ctx } = this;
+    const px = PERFECT_FONT_PX * scale * size;
+    const cx = spawn.x;
+    // Half way down the fan - where the game puts it.
+    const cy = spawn.y + fanRadius * PERFECT_Y_RATIO;
+    const word = "PERFECT";
+    const noteL = "\u266A\u266C"; // the music notes either side
+    const noteR = "\u266C\u266A";
+    const wordFont = `800 ${px}px "Segoe UI", "Helvetica Neue", Arial, sans-serif`;
+    const noteFont = `700 ${px * 0.85}px "Segoe UI Symbol", "Segoe UI", sans-serif`;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha * opacity));
+    // Set on the baseline (the capitals stand about 0.72 em above it), so the gradient below
+    // can span exactly the letters whatever font ends up being used.
+    ctx.textBaseline = "alphabetic";
+    ctx.textAlign = "left";
+    ctx.font = wordFont;
+    const wordW = ctx.measureText(word).width;
+    ctx.font = noteFont;
+    const noteLW = ctx.measureText(noteL).width;
+    const noteRW = ctx.measureText(noteR).width;
+    const gap = px * 0.12;
+    const total = noteLW + gap + wordW + gap + noteRW;
+    let x = cx - total / 2;
+    // Light at the top, pink at the bottom, over a soft cyan glow (stacked wide strokes
+    // rather than a blur, which is far cheaper to draw every frame).
+    const base = cy + px * 0.36;
+    const grad = ctx.createLinearGradient(0, base - px * 0.72, 0, base);
+    grad.addColorStop(0, "#f2feff");
+    grad.addColorStop(0.5, "#cfeeff");
+    grad.addColorStop(1, "rgb(255, 192, 216)");
+    const glow: [number, string][] = [
+      [px * 0.3, "rgba(70, 200, 255, 0.14)"],
+      [px * 0.18, "rgba(90, 210, 255, 0.28)"],
+      [px * 0.08, "rgba(150, 225, 255, 0.55)"],
+    ];
+    ctx.lineJoin = "round";
+    const paint = (text: string, font: string, at: number): void => {
+      ctx.font = font;
+      for (const [w, c] of glow) {
+        ctx.lineWidth = w;
+        ctx.strokeStyle = c;
+        ctx.strokeText(text, at, base);
+      }
+      ctx.fillStyle = grad;
+      ctx.fillText(text, at, base);
+    };
+    paint(noteL, noteFont, x);
+    x += noteLW + gap;
+    paint(word, wordFont, x);
+    x += wordW + gap;
+    paint(noteR, noteFont, x);
+    ctx.restore();
+  }
+
   /** Running combo — notes whose hit is already resolved as of `now`. A hold/slide-into-hold
    *  resolves at its release (t + dur), matching the same "the tail counts, not the head"
    *  rule ChartDoc.comboCount uses for the full-chart total; dur is 0 for everything else,
@@ -781,7 +907,7 @@ export class NotePreviewRenderer {
 
   private drawMeasureRow(label: string, y: number): void {
     const { ctx, w } = this;
-    ctx.font = "9px ui-monospace, monospace";
+    ctx.font = "11px ui-monospace, monospace";
     ctx.textAlign = "center";
     ctx.fillStyle = COLORS.labelStrong;
     ctx.fillText(label, w / 2, y);
@@ -797,7 +923,7 @@ export class NotePreviewRenderer {
     const barW = Math.max(4, (w - margin * 2 - gap * (nps.length - 1)) / nps.length);
     const maxNps = Math.max(1e-6, ...nps);
 
-    ctx.font = "8px ui-monospace, monospace";
+    ctx.font = "10px ui-monospace, monospace";
     ctx.textAlign = "center";
     for (let i = 0; i < nps.length; i++) {
       const x = margin + i * (barW + gap);
@@ -806,7 +932,7 @@ export class NotePreviewRenderer {
       ctx.fillStyle = i === 0 ? COLORS.densityNow : COLORS.density;
       ctx.fillRect(x, bottom - segH, barW, segH);
       ctx.fillStyle = COLORS.label;
-      ctx.fillText(nps[i].toFixed(1), cx, bottom + 9);
+      ctx.fillText(nps[i].toFixed(1), cx, bottom + 11);
     }
   }
 
@@ -908,8 +1034,8 @@ export class NotePreviewRenderer {
   /** Per-lane note counts, stacked by kind, in the area the fan leaves free below it. */
   private drawLaneStats(counts: LaneCounts[], top: number, bottom: number): void {
     const { ctx } = this;
-    const countH = 12;
-    const labelH = 11;
+    const countH = 14;
+    const labelH = 13;
     const barTop = top + countH;
     const barBottom = bottom - labelH;
     if (barBottom - barTop < 8) return; // panel too short — skip rather than overlap
@@ -919,7 +1045,7 @@ export class NotePreviewRenderer {
     const barAreaH = barBottom - barTop;
     const kinds: (keyof LaneCounts)[] = ["tap", "hold", "star", "slide", "flick"];
 
-    ctx.font = "9px ui-monospace, monospace";
+    ctx.font = "11px ui-monospace, monospace";
     ctx.textAlign = "center";
     for (let i = 0; i < LANES; i++) {
       // Laid out left-to-right as stored lane 9 (leftmost) .. lane 1 (rightmost), matching the
@@ -1009,6 +1135,12 @@ export class NotePreviewRenderer {
       ctx.fillText(line, bx + padX, by + padY + lineH * (idx + 1) - 3);
     });
   }
+}
+
+/** "#rrggbb" as an rgba() color with the given opacity. */
+function withAlpha(hex: string, alpha: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
