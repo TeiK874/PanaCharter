@@ -18,6 +18,16 @@ Version 1.1.1
   - Fixed the editing area sometimes staying blank after leaving full screen
     until the pointer moved over it. Leaving full screen again right after
     entering it no longer leaves the window stuck in full screen.
+  - The preview shows a "PERFECT" text where notes land, both beside the
+    editing area and in full screen. Its size (25-100%) and opacity (0-100%,
+    0 hides it) are in Settings.
+  - The full-screen song card shows the chart's difficulty between the jacket
+    and the title, in the color of its difficulty tab.
+  - Hold ribbons fade out at both ends and are drawn in the note's bright
+    color. A new "Hold note opacity" setting (10-100%, default 80%) sets how
+    strong they are, which by default is stronger than before.
+  - The gray labels in the preview beside the editing area are now white and
+    a little larger.
 
 --------------------------------------------------------------------------------
 Version 1.1.0
@@ -177,6 +187,15 @@ Version 20260827
   - 全画面を解除したあと、ポインタを動かすまで編集エリアが空白のままになるこ
     とがある不具合を修正。全画面にした直後にもう一度解除した場合に、ウィンド
     ウが全画面のまま残ることがある不具合も修正しました。
+  - ノーツが判定位置に重なったときに、「PERFECT」の文字を表示するように変更
+    (編集画面横のプレビューと全画面の両方)。文字の大きさ(25〜100%)と不透
+    明度(0〜100%、0で非表示)は、「Settings」で変更できます。
+  - 全画面の曲紹介カードに、ジャケットと曲名の間へ譜面の難易度を表示。色は
+    難易度タブと同じです。
+  - ホールドの帯を、両端がフェードアウトする表示に変更し、ノーツの明るい色で
+    描くようにしました。濃さは新しい「Hold note opacity」設定(10〜100%、初
+    期値80%)で変更できます。初期値では、以前より濃くなります。
+  - 編集画面横のプレビューの灰色の文字を白にし、少し大きくしました。
 
 --------------------------------------------------------------------------------
 バージョン 1.1.0
