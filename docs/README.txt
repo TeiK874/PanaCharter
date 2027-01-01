@@ -5,7 +5,7 @@
 PanaCharter is a desktop editor for creating custom song beatmaps. This guide
 covers how to use the app: connecting to a server, creating a project, and
 placing notes. It does not cover building the app from source.
-(This guide is for version 1.1.0.)
+(This guide is for version 1.1.1.)
 
 --------------------------------------------------------------------------------
 1. Getting started
@@ -173,7 +173,9 @@ Notes are drawn as outlines by default, star notes carry a white star, flick
 notes are triangles pointing back at the spawn point, a ripple spreads where
 a note lands on its judgment circle, a pink ring marks the spawn point, and
 the song's jacket shows dimmed behind the panel. Notes that are judged at the
-same moment are marked with a short white bar.
+same moment are marked with a short white bar. A "PERFECT" text pops up as each
+note lands, and a hold's head and tail are joined by a ribbon that fades out at
+both ends.
 
 Drag the panel's right edge to resize it. Its size, speed, and width are all
 remembered for next time.
@@ -185,8 +187,8 @@ Full-screen preview
   jumps back to the start), the time, the song-density seek bar, and an exit
   button. F11 or Esc leaves full screen. Lane keys and the playback shortcuts
   keep working there. When playback starts from the very beginning, the
-  jacket, song title and artist fade in for a couple of seconds first, and
-  the music starts once they have faded out.
+  jacket, difficulty, song title and artist fade in for a couple of seconds
+  first, and the music starts once they have faded out.
 
 Preview options (in "Settings")
   - Speed: the game speed (1-10), or the time a note takes to fly in,
@@ -199,6 +201,10 @@ Preview options (in "Settings")
   - Spawn size: how large notes (and hold tails) are at the moment they
     appear. 0% grows them from nothing.
   - Landing ripple size: the size of the ripple (0 turns it off).
+  - Hold note opacity: how strong the hold ribbon is (10-100%, 80% by
+    default).
+  - "PERFECT" text size (25-100%) and opacity (0-100%, 0 hides it). Both
+    apply beside the editing area and in full screen.
   - Full-screen preview: use the whole screen, or stay inside the app window.
   - Song-info card: whether the card is shown at all, and whether the title
     and artist appear in Japanese or English.
@@ -257,7 +263,7 @@ repository, and the credits.
 PanaCharterは、カスタム楽曲の譜面を作成するためのデスクトップ用エディタです。この
 ガイドでは、サーバーへの接続、プロジェクトの作成、ノーツの配置方法など、アプ
 リの操作方法を説明します。ソースからのビルド方法は扱いません。
-(このガイドはバージョン1.1.0向けです。)
+(このガイドはバージョン1.1.1向けです。)
 
 --------------------------------------------------------------------------------
 1. はじめに
@@ -427,7 +433,8 @@ Projectsタブからは、次の操作ができます。
 クノーツは射出点の方向に頂点を向けた三角形で表示されます。ノーツが判定サー
 クルに重なると波紋が広がり、発生点はピンクの円で示され、パネルの背景には暗
 くしたジャケットが表示されます。同じ瞬間に判定されるノーツには、短い白い線
-が付きます。
+が付きます。ノーツが判定位置に重なるたびに「PERFECT」の文字が表示され、ホー
+ルドの始点と終点は、両端がフェードアウトする帯で結ばれます。
 
 パネルの右端をドラッグするとサイズを変更できます。表示サイズ・速度・幅は、い
 ずれも次回起動時にも引き継がれます。
@@ -438,8 +445,8 @@ Projectsタブからは、次の操作ができます。
   部のヘッダーには、再生操作(先頭に戻るボタンを含む)、時刻表示、曲の密度シ
   ークバー、終了ボタンが並びます。F11またはEscで終了します。レーンキーや再
   生のショートカットもそのまま使えます。曲の先頭から再生を始めるときは、まず
-  ジャケット・曲名・アーティスト名が数秒間フェードイン・フェードアウトで表示
-  され、その後に音楽が始まります。
+  ジャケット・難易度・曲名・アーティスト名が数秒間フェードイン・フェードアウ
+  トで表示され、その後に音楽が始まります。
 
 プレビューの設定(「Settings」内)
   - Speed: ゲームスピード(1〜10)、または、ノーツが飛んでくるまでの時間を
@@ -452,6 +459,9 @@ Projectsタブからは、次の操作ができます。
   - Spawn size: ノーツ(とホールドの終端)が現れる瞬間の大きさ。0%だと、何
     もない状態から大きくなっていきます。
   - Landing ripple size: 波紋の大きさ(0でオフ)。
+  - Hold note opacity: ホールドの帯の濃さ(10〜100%、初期値80%)。
+  - 「PERFECT」の文字の大きさ(25〜100%)と不透明度(0〜100%、0で非表示)。
+    編集画面横のプレビューと全画面の両方に適用されます。
   - Full-screen preview: 画面全体を使うか、アプリのウィンドウ内にとどめるか。
   - 曲情報のカード: 表示するかどうか、曲名・アーティスト名を日本語と英語の
     どちらで表示するか。
